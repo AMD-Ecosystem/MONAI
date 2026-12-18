@@ -29,6 +29,8 @@ from torch.utils.data._utils.collate import np_str_obj_array_pattern
 
 from monai.config import KeysCollection, PathLike
 from monai.data.utils import (
+    _has_torch_gds,
+    _torch_gds_read,
     affine_to_spacing,
     correct_nifti_header_if_necessary,
     is_no_channel,
@@ -172,6 +174,18 @@ class ImageReader(ABC):
 
         """
         raise NotImplementedError(f"Subclass {self.__class__.__name__} must implement this method.")
+
+
+def _torch_gds_read_to_cupy(filename: PathLike, nbytes: int, offset: int = 0):
+    """Read bytes of a file into GPU memory with ``torch.cuda.gds`` and return them as a CuPy ``uint8`` array."""
+    return cp.from_dlpack(_torch_gds_read(filename, nbytes, offset, device=cp.cuda.Device().id))
+
+
+def _warmup_torch_gds():
+    """Initialize the ``torch.cuda.gds`` file and buffer handling with a small read."""
+    with tempfile.NamedTemporaryFile() as tmp_file:
+        np.arange(100).tofile(tmp_file.name)
+        _torch_gds_read_to_cupy(tmp_file.name, 800)
 
 
 def _copy_compatible_dict(from_dict: dict, to_dict: dict):
@@ -477,8 +491,9 @@ class PydicomReader(ImageReader):
             If provided, only the matched files will be included. For example, to include the file name
             "image_0001.dcm", the regular expression could be `".*image_(\\d+).dcm"`. Default to `""`.
             Set it to `None` to use `pydicom.misc.is_dicom` to match valid files.
-        to_gpu: If True, load the image into GPU memory using CuPy and Kvikio. This can accelerate data loading.
-            Default is False. CuPy and Kvikio are required for this option.
+        to_gpu: If True, load the image into GPU memory using CuPy and Kvikio, or PyTorch's ``torch.cuda.gds``
+            (GPUDirect Storage, Linux only) when Kvikio is not installed. This can accelerate data loading.
+            Default is False. CuPy and one of the two backends are required for this option.
             In practical use, it's recommended to add a warm up call before the actual loading.
             A related tutorial will be prepared in the future, and the document will be updated accordingly.
         kwargs: additional args for `pydicom.dcmread` API. more details about available args:
@@ -508,9 +523,10 @@ class PydicomReader(ImageReader):
         self.prune_metadata = prune_metadata
         self.label_dict = label_dict
         self.fname_regex = fname_regex
-        if to_gpu and (not has_cp or not has_kvikio):
+        if to_gpu and (not has_cp or not (has_kvikio or _has_torch_gds())):
             warnings.warn(
-                "PydicomReader: CuPy and/or Kvikio not installed for GPU loading, falling back to CPU loading."
+                "PydicomReader: CuPy and a GPUDirect Storage backend (Kvikio, or PyTorch's torch.cuda.gds) are needed "
+                "for GPU loading, falling back to CPU loading."
             )
             to_gpu = False
 
@@ -521,7 +537,7 @@ class PydicomReader(ImageReader):
 
     def warmup_kvikio(self):
         """
-        Warm up the Kvikio library to initialize the internal buffers, cuFile, GDS, etc.
+        Warm up the Kvikio library (or torch.cuda.gds) to initialize the internal buffers, cuFile, GDS, etc.
         This can accelerate the data loading process when `to_gpu` is set to True.
         """
         if has_cp and has_kvikio:
@@ -535,6 +551,8 @@ class PydicomReader(ImageReader):
                 b = cp.empty_like(a)
                 f = kvikio.CuFile(tmp_file_name, "r")
                 f.read(b)
+        elif has_cp and _has_torch_gds():
+            _warmup_torch_gds()
 
     def verify_suffix(self, filename: Sequence[PathLike] | PathLike) -> bool:
         """
@@ -1025,9 +1043,12 @@ class PydicomReader(ImageReader):
 
         offset = img.get_item(pixel_data_tag, keep_deferred=True).value_tell
 
-        with kvikio.CuFile(filename, "r") as f:
-            buffer = cp.empty(expected_pixel_data_length, dtype=cp.int8)
-            f.read(buffer, expected_pixel_data_length, offset)
+        if has_kvikio:
+            with kvikio.CuFile(filename, "r") as f:
+                buffer = cp.empty(expected_pixel_data_length, dtype=cp.int8)
+                f.read(buffer, expected_pixel_data_length, offset)
+        else:
+            buffer = _torch_gds_read_to_cupy(filename, expected_pixel_data_length, offset).view(cp.int8)
 
         new_shape = (number_of_frames, rows, columns) if number_of_frames > 1 else (rows, columns)
         data = buffer.view(dtype).reshape(new_shape)
@@ -1353,8 +1374,9 @@ class NibabelReader(ImageReader):
             most Nifti files are usually "channel last", no need to specify this argument for them.
         as_closest_canonical: if True, load the image as closest to canonical axis format.
         squeeze_non_spatial_dims: if True, non-spatial singletons will be squeezed, e.g. (256,256,1,3) -> (256,256,3)
-        to_gpu: If True, load the image into GPU memory using CuPy and Kvikio. This can accelerate data loading.
-            Default is False. CuPy and Kvikio are required for this option.
+        to_gpu: If True, load the image into GPU memory using CuPy and Kvikio, or PyTorch's ``torch.cuda.gds``
+            (GPUDirect Storage, Linux only) when Kvikio is not installed. This can accelerate data loading.
+            Default is False. CuPy and one of the two backends are required for this option.
             Note: For compressed NIfTI files, some operations may still be performed on CPU memory,
             and the acceleration may not be significant. In some cases, it may be slower than loading on CPU.
         kwargs: additional args for `nibabel.load` API. more details about available args:
@@ -1374,9 +1396,10 @@ class NibabelReader(ImageReader):
         self.channel_dim = float("nan") if channel_dim == "no_channel" else channel_dim
         self.as_closest_canonical = as_closest_canonical
         self.squeeze_non_spatial_dims = squeeze_non_spatial_dims
-        if to_gpu and (not has_cp or not has_kvikio):
+        if to_gpu and (not has_cp or not (has_kvikio or _has_torch_gds())):
             warnings.warn(
-                "NibabelReader: CuPy and/or Kvikio not installed for GPU loading, falling back to CPU loading."
+                "NibabelReader: CuPy and a GPUDirect Storage backend (Kvikio, or PyTorch's torch.cuda.gds) are needed "
+                "for GPU loading, falling back to CPU loading."
             )
             to_gpu = False
 
@@ -1388,7 +1411,7 @@ class NibabelReader(ImageReader):
 
     def warmup_kvikio(self):
         """
-        Warm up the Kvikio library to initialize the internal buffers, cuFile, GDS, etc.
+        Warm up the Kvikio library (or torch.cuda.gds) to initialize the internal buffers, cuFile, GDS, etc.
         This can accelerate the data loading process when `to_gpu` is set to True.
         """
         if has_cp and has_kvikio:
@@ -1402,6 +1425,8 @@ class NibabelReader(ImageReader):
                 b = cp.empty_like(a)
                 f = kvikio.CuFile(tmp_file_name, "r")
                 f.read(b)
+        elif has_cp and _has_torch_gds():
+            _warmup_torch_gds()
 
     def verify_suffix(self, filename: Sequence[PathLike] | PathLike) -> bool:
         """
@@ -1548,9 +1573,12 @@ class NibabelReader(ImageReader):
         """
         if self.to_gpu:
             file_size = os.path.getsize(filename)
-            image = cp.empty(file_size, dtype=cp.uint8)
-            with kvikio.CuFile(filename, "r") as f:
-                f.read(image)
+            if has_kvikio:
+                image = cp.empty(file_size, dtype=cp.uint8)
+                with kvikio.CuFile(filename, "r") as f:
+                    f.read(image)
+            else:
+                image = _torch_gds_read_to_cupy(filename, file_size)
             if filename.endswith(".nii.gz"):
                 # for compressed data, have to transfer to CPU to decompress
                 # and then transfer back to GPU. It is not efficient compared to .nii file

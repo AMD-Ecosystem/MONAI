@@ -272,6 +272,16 @@ def skip_if_no_cuda(obj):
     return unittest.skipUnless(torch.cuda.is_available(), "Skipping CUDA-based tests")(obj)
 
 
+def skip_if_no_gds_backend(obj):
+    """
+    Skip the unit tests if no GPUDirect Storage backend is available: Kvikio, or PyTorch's torch.cuda.gds.
+    """
+    from monai.data.utils import _has_torch_gds
+
+    has_backend = optional_import("kvikio")[1] or _has_torch_gds()
+    return unittest.skipUnless(has_backend, "Requires Kvikio or torch.cuda.gds support")(obj)
+
+
 def skip_if_windows(obj):
     """
     Skip the unit tests if platform is win32.

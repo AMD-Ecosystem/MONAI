@@ -31,7 +31,13 @@ from monai.data.meta_obj import get_track_meta, set_track_meta
 from monai.data.meta_tensor import MetaTensor
 from monai.transforms import LoadImage
 from monai.utils import OptionalImportError, optional_import
-from tests.test_utils import SkipIfNoModule, assert_allclose, skip_if_downloading_fails, testing_data_config
+from tests.test_utils import (
+    SkipIfNoModule,
+    assert_allclose,
+    skip_if_downloading_fails,
+    skip_if_no_gds_backend,
+    testing_data_config,
+)
 
 itk, has_itk = optional_import("itk", allow_namespace_pkg=True)
 ITKReader, _ = optional_import("monai.data", name="ITKReader", as_type="decorator")
@@ -262,7 +268,7 @@ class TestLoadImage(unittest.TestCase):
 
     @SkipIfNoModule("nibabel")
     @SkipIfNoModule("cupy")
-    @SkipIfNoModule("kvikio")
+    @skip_if_no_gds_backend
     @parameterized.expand([TEST_CASE_GPU_1, TEST_CASE_GPU_2, TEST_CASE_GPU_3, TEST_CASE_GPU_4])
     def test_nibabel_reader_gpu(self, input_param, filenames, expected_shape):
         if torch.__version__.endswith("nv24.8"):
@@ -322,7 +328,7 @@ class TestLoadImage(unittest.TestCase):
 
     @SkipIfNoModule("pydicom")
     @SkipIfNoModule("cupy")
-    @SkipIfNoModule("kvikio")
+    @skip_if_no_gds_backend
     @parameterized.expand([TEST_CASE_GPU_5, TEST_CASE_GPU_6])
     def test_pydicom_gpu_reader(self, input_param, filenames, expected_shape, expected_np_shape):
         result = LoadImage(image_only=True, **input_param)(filenames)
@@ -388,7 +394,7 @@ class TestLoadImage(unittest.TestCase):
 
     @SkipIfNoModule("pydicom")
     @SkipIfNoModule("cupy")
-    @SkipIfNoModule("kvikio")
+    @skip_if_no_gds_backend
     @parameterized.expand([TEST_CASE_22])
     def test_pydicom_reader_gpu_cpu_consistency(self, filenames):
         gpu_param = {"reader": "PydicomReader", "to_gpu": True}

@@ -32,7 +32,7 @@ from monai.data import (
 )
 from monai.transforms import LoadImage, LoadImaged
 from monai.utils import MetaKeys, OptionalImportError, optional_import
-from tests.test_utils import SkipIfNoModule
+from tests.test_utils import SkipIfNoModule, skip_if_no_gds_backend
 
 
 class TestInitLoadImage(unittest.TestCase):
@@ -116,7 +116,7 @@ class TestInitLoadImage(unittest.TestCase):
 
     @SkipIfNoModule("nibabel")
     @SkipIfNoModule("cupy")
-    @SkipIfNoModule("kvikio")
+    @skip_if_no_gds_backend
     def test_load_image_to_gpu(self):
         for to_gpu in [True, False]:
             instance1 = LoadImage(reader="NibabelReader", to_gpu=to_gpu)
@@ -161,7 +161,7 @@ class TestInitLoadImage(unittest.TestCase):
 
     @SkipIfNoModule("nibabel")
     @SkipIfNoModule("cupy")
-    @SkipIfNoModule("kvikio")
+    @skip_if_no_gds_backend
     def test_readers_to_gpu(self):
         for to_gpu in [True, False]:
             inst = NibabelReader(to_gpu=to_gpu)

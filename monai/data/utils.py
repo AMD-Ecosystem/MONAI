@@ -17,6 +17,7 @@ import logging
 import math
 import os
 import pickle
+import sys
 from collections import abc, defaultdict
 from collections.abc import Generator, Iterable, Mapping, Sequence, Sized
 from copy import deepcopy
@@ -1588,3 +1589,34 @@ def is_no_channel(val) -> bool:
     if np.isscalar(val):
         return bool(np.isnan(val))
     return val is None
+
+
+def _has_torch_gds() -> bool:
+    """
+    Return ``True`` if PyTorch can read files into GPU memory with GPUDirect Storage (``torch.cuda.gds``).
+
+    PyTorch provides this on Linux when it is built with cuFile (CUDA) or hipFile (ROCm).
+    """
+    if sys.platform == "win32":
+        return False
+    gds = getattr(torch.cuda, "gds", None)
+    try:
+        return bool(gds is not None and gds.is_available() and torch.cuda.is_available())
+    except Exception:
+        return False
+
+
+def _torch_gds_read(filename: PathLike, nbytes: int, offset: int = 0, device: int | None = None) -> torch.Tensor:
+    """
+    Read ``nbytes`` bytes of ``filename`` starting at ``offset`` into a new ``uint8`` GPU tensor with
+    ``torch.cuda.gds``. ``device`` defaults to the current CUDA device.
+    """
+    device = torch.cuda.current_device() if device is None else device
+    buffer = torch.empty(nbytes, dtype=torch.uint8, device=torch.device("cuda", device))
+    if nbytes:
+        gds_file = torch.cuda.gds.GdsFile(os.fspath(filename), os.O_RDONLY)
+        try:
+            gds_file.load_storage(buffer.untyped_storage(), offset)
+        finally:
+            del gds_file  # deregisters and closes the file
+    return buffer

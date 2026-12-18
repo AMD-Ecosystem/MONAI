@@ -37,7 +37,13 @@ from torch.utils.data import Dataset as _TorchDataset
 from torch.utils.data import Subset
 
 from monai.data.meta_tensor import MetaTensor
-from monai.data.utils import SUPPORTED_PICKLE_MOD, convert_tables_to_dicts, pickle_hashing
+from monai.data.utils import (
+    SUPPORTED_PICKLE_MOD,
+    _has_torch_gds,
+    _torch_gds_read,
+    convert_tables_to_dicts,
+    pickle_hashing,
+)
 from monai.transforms import Compose, Randomizable, RandomizableTrait, Transform, convert_to_contiguous, reset_ops_id
 from monai.utils import MAX_SEED, convert_to_tensor, get_seed, look_up_option, min_version, optional_import
 from monai.utils.misc import first
@@ -49,10 +55,10 @@ if TYPE_CHECKING:
 else:
     tqdm, has_tqdm = optional_import("tqdm", "4.47.0", min_version, "tqdm")
 
-cp, _ = optional_import("cupy")
+cp, has_cp = optional_import("cupy")
 lmdb, _ = optional_import("lmdb")
 pd, _ = optional_import("pandas")
-kvikio_numpy, _ = optional_import("kvikio.numpy")
+kvikio_numpy, has_kvikio_numpy = optional_import("kvikio.numpy")
 
 T_co = TypeVar("T_co", covariant=True)
 
@@ -1579,7 +1585,11 @@ class GDSDataset(PersistentDataset[T_co]):
 
     A tutorial is available: https://github.com/Project-MONAI/tutorials/blob/main/modules/GDS_dataset.ipynb.
 
-    See also: https://github.com/rapidsai/kvikio
+    The cache is read with Kvikio and CuPy when they are installed, and otherwise with PyTorch's
+    ``torch.cuda.gds`` (GPUDirect Storage through cuFile on CUDA or hipFile on ROCm, Linux only). Both write
+    the same raw files, so a cache written with one is read by the other.
+
+    See also: https://github.com/rapidsai/kvikio, https://pytorch.org/docs/stable/cuda.html#gpudirect-storage
     """
 
     def __init__(
@@ -1629,6 +1639,12 @@ class GDSDataset(PersistentDataset[T_co]):
         )
         self.device = device
         self._meta_cache: dict[Any, dict[Any, Any]] = {}
+        self._use_kvikio = has_cp and has_kvikio_numpy
+        if not self._use_kvikio and not _has_torch_gds():
+            raise RuntimeError(
+                "GDSDataset requires Kvikio and CuPy, or a PyTorch build with GPUDirect Storage support "
+                "(torch.cuda.gds.is_available())."
+            )
 
     def _cachecheck(self, item_transformed):
         """
@@ -1655,6 +1671,8 @@ class GDSDataset(PersistentDataset[T_co]):
             hashfile = self.cache_dir / f"{data_item_hash}.pt"
 
         if hashfile is not None and hashfile.is_file():  # cache hit
+            if not self._use_kvikio:
+                return self._load_cache_with_torch_gds(item_transformed, hashfile)
             with cp.cuda.Device(self.device):
                 if isinstance(item_transformed, dict):
                     item: dict[Any, Any] = {}
@@ -1710,6 +1728,35 @@ class GDSDataset(PersistentDataset[T_co]):
         open(hashfile, "a").close()  # store cacheid
         return _item_transformed
 
+    def _load_cache_with_torch_gds(self, item_transformed, hashfile):
+        """Load a cached item into GPU memory with ``torch.cuda.gds``; the counterpart of the Kvikio path."""
+
+        def _load(data_hashfile, meta):
+            np_dtype = np.dtype(meta["dtype"])
+            nbytes = int(np.prod(meta["shape"])) * np_dtype.itemsize
+            data = _torch_gds_read(data_hashfile, nbytes, device=self.device)
+            return data.view(torch.from_numpy(np.empty(0, dtype=np_dtype)).dtype).reshape(meta["shape"])
+
+        if isinstance(item_transformed, dict):
+            item: dict[Any, Any] = {}
+            for k in item_transformed:
+                meta_k = self._load_meta_cache(meta_hash_file_name=f"{hashfile.name}-{k}-meta")
+                item[k] = _load(f"{hashfile}-{k}", meta_k)
+                item[f"{k}_meta_dict"] = meta_k
+            return item
+        if isinstance(item_transformed, (np.ndarray, torch.Tensor)):
+            _meta = self._load_meta_cache(meta_hash_file_name=f"{hashfile.name}-meta")
+            _data = _load(f"{hashfile}", _meta)
+            if any(key not in ["dtype", "shape"] for key in _meta):
+                return (_data, _meta)
+            return _data
+        items: list[dict[Any, Any]] = [{} for _ in range(len(item_transformed))]
+        for i, _item in enumerate(item_transformed):
+            for k in _item:
+                meta_i_k = self._load_meta_cache(meta_hash_file_name=f"{hashfile.name}-{k}-meta-{i}")
+                items[i].update({k: _load(f"{hashfile}-{k}-{i}", meta_i_k), f"{k}_meta_dict": meta_i_k})
+        return items
+
     def _create_new_cache(self, data, data_hashfile, meta_hash_file_name):
         self._meta_cache[meta_hash_file_name] = copy(data.meta) if isinstance(data, MetaTensor) else {}
         _item_transformed_data = data.array if isinstance(data, MetaTensor) else data
@@ -1717,7 +1764,10 @@ class GDSDataset(PersistentDataset[T_co]):
             _item_transformed_data = _item_transformed_data.numpy()
         self._meta_cache[meta_hash_file_name]["shape"] = _item_transformed_data.shape
         self._meta_cache[meta_hash_file_name]["dtype"] = str(_item_transformed_data.dtype)
-        kvikio_numpy.tofile(_item_transformed_data, data_hashfile)
+        if self._use_kvikio:
+            kvikio_numpy.tofile(_item_transformed_data, data_hashfile)
+        else:
+            np.ascontiguousarray(_item_transformed_data).tofile(data_hashfile)
         try:
             # NOTE: Writing to a temporary directory and then using a nearly atomic rename operation
             #       to make the cache more robust to manual killing of parent process

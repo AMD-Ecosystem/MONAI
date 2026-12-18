@@ -14,12 +14,14 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import torch
 from parameterized import parameterized
 
 from monai.data import GDSDataset, json_hashing
+from monai.data.utils import _has_torch_gds
 from monai.transforms import Compose, Flip, Identity, LoadImaged, SimulateDelayd, Transform
 from monai.utils import optional_import
 from tests.test_utils import TEST_NDARRAYS, assert_allclose, skip_if_no_cuda
@@ -70,7 +72,7 @@ class _InplaceXform(Transform):
 
 @skip_if_no_cuda
 @unittest.skipUnless(has_cp, "Requires CuPy library.")
-@unittest.skipUnless(has_cp and has_kvikio_numpy, "Requires CuPy and kvikio library.")
+@unittest.skipUnless(has_cp and has_kvikio_numpy or _has_torch_gds(), "Requires CuPy and kvikio, or torch.cuda.gds.")
 class TestDataset(unittest.TestCase):
     def test_cache(self):
         """testing no inplace change to the hashed item"""
@@ -217,6 +219,59 @@ class TestDataset(unittest.TestCase):
             im2 = GDSDataset([im], Flip(1), cache_dir=path, hash_transform=json_hashing, device=0)[0]
             l2 = ((im1 - im2) ** 2).sum() ** 0.5
             self.assertTrue(l2 > 1)
+
+
+def _gds_dataset(items, cache_dir, use_kvikio, transform=None):
+    """Create a GDSDataset that reads and writes its cache with Kvikio or with torch.cuda.gds."""
+    with patch("monai.data.dataset.has_kvikio_numpy", use_kvikio):
+        return GDSDataset(data=items, transform=transform or _InplaceXform(), cache_dir=cache_dir, device=0)
+
+
+@skip_if_no_cuda
+@unittest.skipUnless(_has_torch_gds(), "Requires torch.cuda.gds.")
+class TestDatasetTorchGDS(unittest.TestCase):
+    def test_torch_gds_backend(self):
+        """The torch.cuda.gds backend is used when Kvikio is absent, and reads back every dtype."""
+        shape = (1, 10, 9, 8)
+        data = np.arange(0, np.prod(shape)).reshape(shape)
+        for np_dtype, torch_dtype in DTYPES.items():
+            items = [np.array(data).astype(np_dtype)]
+            with tempfile.TemporaryDirectory() as tempdir:
+                ds = _gds_dataset(items, tempdir, use_kvikio=False)
+                self.assertFalse(ds._use_kvikio)
+                expected = ds[0]
+                cached = _gds_dataset(items, tempdir, use_kvikio=False)[0]
+                self.assertEqual(cached.dtype, torch_dtype)
+                self.assertEqual(cached.device, torch.device("cuda:0"))
+                assert_allclose(cached, expected, type_test=False)
+
+    def test_torch_gds_dict_items(self):
+        items = [{"image": np.arange(24, dtype=np.float32).reshape(2, 3, 4), "label": np.ones((2, 3), np.uint8)}]
+        with tempfile.TemporaryDirectory() as tempdir:
+            expected = _gds_dataset(items, tempdir, use_kvikio=False, transform=Identity())[0]
+            cached = _gds_dataset(items, tempdir, use_kvikio=False, transform=Identity())[0]
+            for key in ("image", "label"):
+                assert_allclose(cached[key], expected[key], type_test=False)
+                self.assertEqual(cached[f"{key}_meta_dict"]["shape"], expected[key].shape)
+
+    @unittest.skipUnless(has_cp and has_kvikio_numpy, "Requires CuPy and kvikio library.")
+    def test_cache_shared_between_backends(self):
+        items = [np.arange(720, dtype=np.float32).reshape(1, 10, 9, 8)]
+        for writer, reader in ((True, False), (False, True)):
+            with tempfile.TemporaryDirectory() as tempdir:
+                expected = _gds_dataset(items, tempdir, use_kvikio=writer)[0]
+                cached = _gds_dataset(items, tempdir, use_kvikio=reader)[0]
+                assert_allclose(cached, expected, type_test=False)
+
+
+class TestDatasetNoBackend(unittest.TestCase):
+    def test_requires_a_backend(self):
+        with (
+            patch("monai.data.dataset.has_kvikio_numpy", False),
+            patch("monai.data.dataset._has_torch_gds", return_value=False),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "GPUDirect Storage"):
+                GDSDataset(data=[np.zeros(4)], transform=None, cache_dir=None, device=0)
 
 
 if __name__ == "__main__":
