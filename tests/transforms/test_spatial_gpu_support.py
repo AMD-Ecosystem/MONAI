@@ -52,7 +52,10 @@ class TestCompiledUnsupported(unittest.TestCase):
         cc = torch.cuda.get_device_properties(device)
         device_cc = cc.major * 100 + cc.minor
         max_cc = _get_max_cc()
-        if max_cc == 0:
+        if torch.version.hip is not None:
+            # ROCm reports the gfx version, so the compute capability check does not apply
+            expected = False
+        elif max_cc == 0:
             # No build info — rely on heuristic
             expected = cc.major >= 12
         else:
@@ -75,7 +78,14 @@ class TestResampleFallback(unittest.TestCase):
         cuda_device = torch.device("cuda:0")
 
         max_cc = _get_max_cc()
-        if max_cc == 0:
+        if torch.version.hip is not None:
+            # ROCm: never marked unsupported, whatever the reported gfx version
+            for major in (9, 11, 12, 13):
+                mock_props.major = major
+                mock_props.minor = 0
+                with patch("torch.cuda.get_device_properties", return_value=mock_props):
+                    self.assertFalse(_compiled_unsupported(cuda_device))
+        elif max_cc == 0:
             # No build info — use old heuristic
             mock_props.major = 12  # Blackwell
             with patch("torch.cuda.get_device_properties", return_value=mock_props):
@@ -105,7 +115,9 @@ class TestResampleFallback(unittest.TestCase):
             cc = torch.cuda.get_device_properties(cuda_device)
             device_cc = cc.major * 100 + cc.minor
             max_cc = _get_max_cc()
-            if max_cc == 0:
+            if torch.version.hip is not None:
+                expected = False
+            elif max_cc == 0:
                 expected = cc.major >= 12
             else:
                 expected = device_cc > max_cc

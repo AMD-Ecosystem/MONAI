@@ -78,8 +78,13 @@ def _compiled_unsupported(device: torch.device) -> bool:
         The threshold (``major >= 12``) matches the first architecture family (Blackwell, sm_120)
         that shipped after the highest sm supported in the current default build list (sm_90,
         Hopper).  Adjust this constant when ``monai._C`` is rebuilt with sm_120+ support.
+
+        On ROCm the device properties report the gfx version (major 12 on gfx1201), not a CUDA
+        compute capability, so this check does not apply and False is returned. A ROCm build
+        that lacks code for the device fails loudly with "no kernel image is available" rather
+        than producing incorrect results.
     """
-    if device.type != "cuda":
+    if device.type != "cuda" or torch.version.hip is not None:
         return False
     try:
         from monai._C import max_compute_capability as _max_cc_func
