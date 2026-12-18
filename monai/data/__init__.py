@@ -59,6 +59,7 @@ from .image_reader import (
     NvImgCodecPydicomReader,
     PILReader,
     PydicomReader,
+    RocJpegPydicomReader,
 )
 from .image_writer import (
     SUPPORTED_WRITERS,

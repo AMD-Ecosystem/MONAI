@@ -59,6 +59,7 @@ class TestNvImgCodecPydicomPlugin(unittest.TestCase):
                 [
                     "pydicomreader",
                     "nvimgcodecpydicomreader",
+                    "rocjpegpydicomreader",
                     "itkreader",
                     "nrrdreader",
                     "numpyreader",
@@ -75,7 +76,15 @@ class TestNvImgCodecPydicomPlugin(unittest.TestCase):
             self.assertIn("nvimgcodecpydicomreader", order)
             self.assertEqual(
                 order[:-1],
-                ["nvimgcodecpydicomreader", "itkreader", "nrrdreader", "numpyreader", "pilreader", "nibabelreader"],
+                [
+                    "nvimgcodecpydicomreader",
+                    "rocjpegpydicomreader",
+                    "itkreader",
+                    "nrrdreader",
+                    "numpyreader",
+                    "pilreader",
+                    "nibabelreader",
+                ],
             )
 
     def test_get_default_reader_registration_order_nvimgcodec_env(self):
@@ -97,7 +106,7 @@ class TestNvImgCodecPydicomPlugin(unittest.TestCase):
                 self.assertLess(order.index("dummyreader"), order.index("itkreader"))
 
     def test_dicom_reader_env_map_values(self):
-        self.assertEqual(set(DICOM_READER_ENV_MAP.keys()), {"itk", "pydicom", "nvimgcodec"})
+        self.assertEqual(set(DICOM_READER_ENV_MAP.keys()), {"itk", "pydicom", "nvimgcodec", "rocjpeg"})
 
 
 @SkipIfNoModule("pydicom")

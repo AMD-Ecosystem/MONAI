@@ -53,8 +53,9 @@ class LoadImaged(MapTransform):
         - Readers from the last to the first in the registered list.
         - Current default readers: (nii, nii.gz -> NibabelReader), (png, jpg, bmp -> PILReader),
           (npz, npy -> NumpyReader), (dcm, DICOM series and others -> ITKReader first among DICOM readers).
-        - Optionally set ``MONAI_DICOM_READER`` to ``itk``, ``pydicom``, or ``nvimgcodec``
-          (GPU-accelerated decoding; requires ``pip install 'monai[nvimgcodec]'``) to try that DICOM reader first.
+        - Optionally set ``MONAI_DICOM_READER`` to ``itk``, ``pydicom``, ``nvimgcodec``
+          (GPU-accelerated decoding; requires ``pip install 'monai[nvimgcodec]'``), or ``rocjpeg``
+          (JPEG Baseline decoding on AMD GPUs; requires rocPyDecode on Linux) to try that DICOM reader first.
 
     Please note that for png, jpg, bmp, and other 2D formats, readers by default swap axis 0 and 1 after
     loading the array with ``reverse_indexing`` set to ``True`` because the spatial axes definition

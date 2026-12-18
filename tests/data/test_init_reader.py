@@ -28,6 +28,7 @@ from monai.data import (
     NvImgCodecPydicomReader,
     PILReader,
     PydicomReader,
+    RocJpegPydicomReader,
 )
 from monai.transforms import LoadImage, LoadImaged
 from monai.utils import MetaKeys, OptionalImportError, optional_import
@@ -66,6 +67,8 @@ class TestInitLoadImage(unittest.TestCase):
         _, has_pydicom = optional_import("pydicom")
         if has_pydicom:
             inst = LoadImaged("image", reader="NvImgCodecPydicomReader")
+            self.assertIsInstance(inst, LoadImaged)
+            inst = LoadImaged("image", reader="RocJpegPydicomReader")
             self.assertIsInstance(inst, LoadImaged)
 
     def test_nvimgcodec_not_imported_on_monai_import(self):
@@ -141,6 +144,9 @@ class TestInitLoadImage(unittest.TestCase):
 
         inst = NvImgCodecPydicomReader()
         self.assertIsInstance(inst, NvImgCodecPydicomReader)
+
+        inst = RocJpegPydicomReader()
+        self.assertIsInstance(inst, RocJpegPydicomReader)
 
         inst = NumpyReader()
         self.assertIsInstance(inst, NumpyReader)

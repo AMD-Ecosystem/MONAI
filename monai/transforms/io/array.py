@@ -39,6 +39,7 @@ from monai.data.image_reader import (
     NvImgCodecPydicomReader,
     PILReader,
     PydicomReader,
+    RocJpegPydicomReader,
     get_preferred_dicom_reader_key,
 )
 from monai.data.meta_tensor import MetaTensor
@@ -70,6 +71,7 @@ __all__ = ["LoadImage", "SaveImage", "SUPPORTED_READERS", "get_default_reader_re
 SUPPORTED_READERS = {
     "pydicomreader": PydicomReader,
     "nvimgcodecpydicomreader": NvImgCodecPydicomReader,
+    "rocjpegpydicomreader": RocJpegPydicomReader,
     "itkreader": ITKReader,
     "nrrdreader": NrrdReader,
     "numpyreader": NumpyReader,
@@ -141,8 +143,9 @@ class LoadImage(Transform):
         - Current default readers: (nii, nii.gz -> NibabelReader), (png, jpg, bmp -> PILReader),
           (npz, npy -> NumpyReader), (nrrd -> NrrdReader),
           (DICOM file -> ITKReader first among DICOM readers by default).
-        - Optionally set ``MONAI_DICOM_READER`` to ``itk``, ``pydicom``, or ``nvimgcodec``
-          (GPU-accelerated decoding; requires ``pip install 'monai[nvimgcodec]'``) to try that DICOM reader first.
+        - Optionally set ``MONAI_DICOM_READER`` to ``itk``, ``pydicom``, ``nvimgcodec``
+          (GPU-accelerated decoding; requires ``pip install 'monai[nvimgcodec]'``), or ``rocjpeg``
+          (JPEG Baseline decoding on AMD GPUs; requires rocPyDecode on Linux) to try that DICOM reader first.
 
     Please note that for png, jpg, bmp, and other 2D formats, readers by default swap axis 0 and 1 after
     loading the array with ``reverse_indexing`` set to ``True`` because the spatial axes definition

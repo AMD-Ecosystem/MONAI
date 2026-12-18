@@ -72,6 +72,7 @@ __all__ = [
     "PILReader",
     "PydicomReader",
     "NvImgCodecPydicomReader",
+    "RocJpegPydicomReader",
     "NrrdReader",
     "DICOM_READER_ENV_MAP",
     "get_preferred_dicom_reader_key",
@@ -79,7 +80,12 @@ __all__ = [
 ]
 
 # Maps ``MONAI_DICOM_READER`` env values to keys in :py:data:`monai.transforms.io.array.SUPPORTED_READERS`.
-DICOM_READER_ENV_MAP = {"itk": "itkreader", "pydicom": "pydicomreader", "nvimgcodec": "nvimgcodecpydicomreader"}
+DICOM_READER_ENV_MAP = {
+    "itk": "itkreader",
+    "pydicom": "pydicomreader",
+    "nvimgcodec": "nvimgcodecpydicomreader",
+    "rocjpeg": "rocjpegpydicomreader",
+}
 
 
 def _ensure_finite_affine(
@@ -1092,7 +1098,7 @@ def get_preferred_dicom_reader_key() -> str:
     Return the :py:class:`~monai.transforms.LoadImage` registration key for the preferred DICOM reader.
 
     Controlled by the ``MONAI_DICOM_READER`` environment variable. Supported values are
-    ``itk``, ``pydicom``, and ``nvimgcodec``. Returns an empty string when the variable is
+    ``itk``, ``pydicom``, ``nvimgcodec``, and ``rocjpeg``. Returns an empty string when the variable is
     unset or set to an unsupported value (in which case :py:data:`~monai.transforms.io.array.SUPPORTED_READERS`
     dict order is used unchanged).
     """
@@ -1210,6 +1216,117 @@ class NvImgCodecPydicomReader(PydicomReader):
             return False
         self._ensure_setup()
         return self._nvimgcodec_available
+
+    def read(self, data: Sequence[PathLike] | PathLike, **kwargs):
+        """Read image data using the configured reader.
+
+        Args:
+            data: Input image data or file path.
+            **kwargs: Additional arguments passed to the underlying reader.
+
+        Returns:
+            The image data returned by the underlying reader."""
+        self._ensure_setup()
+        return super().read(data, **kwargs)
+
+
+@require_pkg(pkg_name="pydicom")
+class RocJpegPydicomReader(PydicomReader):
+    """
+    Load DICOM images using Pydicom with JPEG Baseline decompression on AMD GPUs via rocJPEG.
+
+    This reader extends :py:class:`PydicomReader` and registers a rocJPEG pydicom decoder plugin
+    (:py:mod:`monai.data.rocjpeg_pydicom_plugin`) lazily on first use. The plugin decodes JPEG Baseline
+    (8-bit, transfer syntax 1.2.840.10008.1.2.4.50) frames with rocJPEG on a ROCm build of PyTorch.
+    Other transfer syntaxes (JPEG Extended, JPEG Lossless, JPEG-LS, JPEG 2000, HTJ2K, RLE) and JPEG Baseline
+    frames rocJPEG does not support keep pydicom's CPU decoders.
+
+    rocJPEG is reached through the ``rocpyjpegdecode`` binding of rocPyDecode, which is Linux only. If it
+    is not available, a warning names the reason and the reader falls back to the default pydicom decoders
+    (same behavior as :py:class:`PydicomReader`).
+
+    Set environment variable ``MONAI_DICOM_READER=rocjpeg`` to use this reader by default
+    with :py:class:`monai.transforms.LoadImage` without explicit configuration.
+
+    Note:
+        As for :py:class:`NvImgCodecPydicomReader`, GPU direct loading (``to_gpu=True``) bypasses the pydicom
+        decoder plugins, so the ``to_gpu`` init argument is accepted for API compatibility with
+        :py:class:`PydicomReader` but is always ignored.
+
+    Args:
+        channel_dim: the channel dimension of the input image, default is None.
+            This is used to set original_channel_dim in the metadata, EnsureChannelFirstD reads this field.
+            If None, `original_channel_dim` will be either `no_channel` or `-1`.
+        affine_lps_to_ras: whether to convert the affine matrix from "LPS" to "RAS". Defaults to ``True``.
+        swap_ij: whether to swap the first two spatial axes. Default to ``True``.
+        prune_metadata: whether to prune the saved information in metadata. Default to ``True``.
+        label_dict: label of the dicom data for segmentation loading.
+        fname_regex: a regular expression to match file names when the input is a folder.
+        to_gpu: accepted for API compatibility with :py:class:`PydicomReader` but always ignored (always ``False``).
+        kwargs: additional args for `pydicom.dcmread` API.
+    """
+
+    def __init__(
+        self,
+        channel_dim: str | int | None = None,
+        affine_lps_to_ras: bool = True,
+        swap_ij: bool = True,
+        prune_metadata: bool = True,
+        label_dict: dict | None = None,
+        fname_regex: str = "",
+        to_gpu: bool = False,
+        **kwargs,
+    ):
+        if to_gpu:
+            warnings.warn(
+                "RocJpegPydicomReader ignores to_gpu=True; GPU direct loading is disabled to preserve "
+                "GPU-accelerated decompression."
+            )
+        super().__init__(
+            channel_dim=channel_dim,
+            affine_lps_to_ras=affine_lps_to_ras,
+            swap_ij=swap_ij,
+            prune_metadata=prune_metadata,
+            label_dict=label_dict,
+            fname_regex=fname_regex,
+            to_gpu=False,
+            **kwargs,
+        )
+
+        self._rocjpeg_available = False
+        self._setup_done = False
+
+    def _ensure_setup(self) -> None:
+        """Import and register the rocJPEG plugin on first use only."""
+        if self._setup_done:
+            return
+        from monai.data.rocjpeg_pydicom_plugin import (
+            is_rocjpeg_available,
+            register_as_decoder_plugin,
+            rocjpeg_unavailable_reason,
+        )
+
+        self._rocjpeg_available = is_rocjpeg_available()
+        if not self._rocjpeg_available:
+            warnings.warn(
+                f"RocJpegPydicomReader: {rocjpeg_unavailable_reason()}. Falling back to default pydicom decoders."
+            )
+        elif not register_as_decoder_plugin():
+            self._rocjpeg_available = False
+            warnings.warn(
+                "RocJpegPydicomReader: rocJPEG decoder plugin did not register successfully. "
+                "Falling back to default pydicom decoders."
+            )
+        self._setup_done = True
+
+    def verify_suffix(self, filename: Sequence[PathLike] | PathLike) -> bool:
+        """
+        Verify whether the specified file or files are DICOM and rocJPEG is available.
+        """
+        if not has_pydicom or not is_dicom_path(filename):
+            return False
+        self._ensure_setup()
+        return self._rocjpeg_available
 
     def read(self, data: Sequence[PathLike] | PathLike, **kwargs):
         """Read image data using the configured reader.
