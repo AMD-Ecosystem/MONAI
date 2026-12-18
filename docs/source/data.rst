@@ -174,6 +174,15 @@ feature (``pip install 'monai[nvimgcodec]'``).
 .. autoclass:: NvImgCodecPydicomReader
   :members:
 
+RocJpegPydicomReader
+~~~~~~~~~~~~~~~~~~~~
+DICOM reader built on :py:class:`PydicomReader` that decodes JPEG Baseline pixel data on AMD GPUs with rocJPEG, through a
+pydicom decoder plugin. Other transfer syntaxes are decoded on the CPU. The ``to_gpu`` init argument is accepted for API
+compatibility but is always ignored. Requires the ``rocpyjpegdecode`` module of rocPyDecode (Linux), see the installation guide.
+
+.. autoclass:: RocJpegPydicomReader
+  :members:
+
 NrrdReader
 ~~~~~~~~~~
 .. autoclass:: NrrdReader

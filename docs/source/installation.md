@@ -6,6 +6,8 @@
 	- [Table of Contents](#table-of-contents)
 	- [GPU-enabled installation (CUDA and CuPy)](#gpu-enabled-installation-cuda-and-cupy)
 	- [GPU-enabled installation (AMD ROCm)](#gpu-enabled-installation-amd-rocm)
+		- [GPU decoding of JPEG DICOM data (ROCm)](#gpu-decoding-of-jpeg-dicom-data-rocm)
+		- [GPUDirect Storage (ROCm)](#gpudirect-storage-rocm)
 	- [From PyPI](#from-pypi)
 		- [Milestone release](#milestone-release)
 		- [Weekly preview release](#weekly-preview-release)
@@ -109,6 +111,38 @@ A few points to be aware of:
 - `amd-hipcim` is currently released for CPython 3.12 on x86_64 Linux.
 - `Dockerfile.rocm` in the repository root sets up a complete environment, including the compiler and library
   paths needed to build the C++/HIP extensions.
+- The C++/HIP extensions are built as on CUDA, with `BUILD_MONAI=1` and `--no-build-isolation` (see
+  [From GitHub](#from-github)). Keep `BUILD_MONAI=1` set when running MONAI so that it uses them.
+
+### GPU decoding of JPEG DICOM data (ROCm)
+
+`RocJpegPydicomReader`, selected with `reader="RocJpegPydicomReader"` or `MONAI_DICOM_READER=rocjpeg`, decodes
+JPEG Baseline (8-bit) DICOM pixel data on the GPU with [rocJPEG](https://rocm.docs.amd.com/projects/rocJPEG/en/latest/).
+The other compressed transfer syntaxes (JPEG Extended, JPEG Lossless, JPEG-LS, JPEG 2000, HTJ2K and RLE), and
+baseline frames rocJPEG does not support, are decoded on the CPU by pydicom's decoders. It is available on Linux.
+
+The reader needs the `rocpyjpegdecode` module of [rocPyDecode](https://github.com/ROCm/rocPyDecode), which is not
+published as a wheel. Build its JPEG component against the ROCm SDK installed above and add it to `PYTHONPATH`:
+
+```bash
+git clone https://github.com/ROCm/rocPyDecode
+ROCM_ROOT=$(rocm-sdk path --root)
+cmake -S rocPyDecode/jpegDecode -B rocPyDecode/jpegDecode/build -G Ninja -DROCM_PATH=$ROCM_ROOT \
+    -DCMAKE_PREFIX_PATH=$ROCM_ROOT -DPython3_EXECUTABLE=$(which python) -DCMAKE_INSTALL_PREFIX=$PWD/rocpyjpeg
+cmake --build rocPyDecode/jpegDecode/build && cmake --install rocPyDecode/jpegDecode/build
+export PYTHONPATH=$PWD/rocpyjpeg/lib:$PYTHONPATH
+```
+
+If the module cannot be imported or rocJPEG does not initialize, the reader warns with the reason and decodes on
+the CPU like `PydicomReader`.
+
+### GPUDirect Storage (ROCm)
+
+`GDSDataset` and the `to_gpu=True` option of `PydicomReader` and `NibabelReader` read files into GPU memory with
+Kvikio on CUDA. On ROCm, where Kvikio is not available, they use PyTorch's `torch.cuda.gds`, which is backed by
+hipFile. This needs a ROCm build of PyTorch on Linux for which `torch.cuda.gds.is_available()` returns `True`, and
+the readers also need CuPy (the `amd_cupy` extra). On a filesystem without direct GPU access, hipFile reads
+through its compatibility path.
 
 ---
 
