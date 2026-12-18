@@ -149,6 +149,16 @@ for cam in (GradCAM, GradCAMpp):
 
 @skip_if_quick
 class TestGradientClassActivationMap(unittest.TestCase):
+    def setUp(self):
+        # test_shape compares two backward passes exactly, and ROCm's default convolution backward is not
+        # deterministic (results differ by up to about 1e-3 between passes)
+        self._deterministic = torch.backends.cudnn.deterministic
+        if torch.version.hip is not None:
+            torch.backends.cudnn.deterministic = True
+
+    def tearDown(self):
+        torch.backends.cudnn.deterministic = self._deterministic
+
     @parameterized.expand(TESTS)
     def test_shape(self, cam_class, input_data, expected_shape):
         model = None
