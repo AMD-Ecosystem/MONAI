@@ -27,7 +27,7 @@ from monai.data.image_reader import DICOM_READER_ENV_MAP, get_preferred_dicom_re
 from monai.transforms import LoadImage
 from monai.transforms.io.array import get_default_reader_registration_order
 from monai.utils import optional_import
-from tests.test_utils import SkipIfNoModule
+from tests.test_utils import SkipIfNoModule, skip_if_downloading_fails
 
 Image, has_pil = optional_import("PIL.Image")
 
@@ -221,15 +221,18 @@ class TestRocJpegPydicomReader(unittest.TestCase):
 class TestRocJpegPydicomReaderIntegration(unittest.TestCase):
     """Compare rocJPEG decoding with pydicom's CPU decoding; needs rocPyDecode and a ROCm GPU."""
 
-    # rocJPEG matches libjpeg within 1 for grayscale and within 3 for 4:4:4 and 4:2:2. Its chroma
-    # upsampling for 4:2:0 differs from libjpeg's fancy upsampling at sharp colour edges, so those
-    # streams are compared on the mean difference with a bound on the largest one.
+    # rocJPEG matches libjpeg within 1 for grayscale and 4:4:4. For subsampled colour (4:2:2 and 4:2:0)
+    # rocJPEG replicates each chroma sample while libjpeg interpolates (fancy upsampling), so the two
+    # differ at sharp colour edges; those streams are compared on the mean difference with a bound on the
+    # largest one. The 4:2:2 +s2 sample is smooth enough to stay within 3. The last file is a multi-frame
+    # 4:2:2 sample from pydicom's downloadable test data, not bundled with pydicom.
     SAMPLES = (
         ("SC_rgb_dcmtk_+eb+cy+s4.dcm", 3, None),
         ("SC_rgb_dcmtk_+eb+cy+s2.dcm", 3, None),
         ("SC_rgb_dcmtk_+eb+cy+np.dcm", 80, 3.0),
         ("SC_rgb_jpeg_lossy_gdcm.dcm", 80, 3.0),
         ("examples_ybr_color.dcm", 80, 3.0),
+        ("color3d_jpeg_baseline.dcm", 80, 3.0),
     )
 
     @classmethod
@@ -266,9 +269,10 @@ class TestRocJpegPydicomReaderIntegration(unittest.TestCase):
 
         for filename, max_abs, max_mean in self.SAMPLES:
             with self.subTest(filename=filename):
-                path = get_testdata_file(filename, download=False)
+                with skip_if_downloading_fails():
+                    path = get_testdata_file(filename)
                 if path is None:
-                    self.skipTest(f"{filename} is not bundled with pydicom")
+                    self.skipTest(f"{filename} is not available from pydicom")
                 self._compare(path, max_abs, max_mean)
 
     def test_grayscale(self):
