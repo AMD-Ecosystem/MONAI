@@ -113,6 +113,9 @@ A few points to be aware of:
   paths needed to build the C++/HIP extensions.
 - The C++/HIP extensions are built as on CUDA, with `BUILD_MONAI=1` and `--no-build-isolation` (see
   [From GitHub](#from-github)). Keep `BUILD_MONAI=1` set when running MONAI so that it uses them.
+  They are compiled for the GPU targets in `PYTORCH_ROCM_ARCH` (for example `PYTORCH_ROCM_ARCH=gfx942`), or for
+  the GPUs visible during the build when it is unset. On a GPU whose target is not among them, the resampling
+  transforms and the `Warp` block use PyTorch's `grid_sample` instead of the compiled kernels.
 
 ### GPU decoding of JPEG DICOM data (ROCm)
 
