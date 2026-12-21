@@ -15,7 +15,7 @@ A pydicom decoder plugin that decodes JPEG Baseline (8-bit) DICOM frames on AMD 
 rocJPEG is reached through the ``rocpyjpegdecode`` Python binding from rocPyDecode (Linux only).
 Only the JPEG Baseline transfer syntax (1.2.840.10008.1.2.4.50) is handled. Every other transfer syntax
 keeps pydicom's own decoders, and frames that rocJPEG does not support (for example progressive or 4:1:1
-streams, images smaller than 64x64, or RGB-encoded colour) are decoded on the CPU by the plugins this
+streams, images smaller than 64x64, or RGB-encoded color) are decoded on the CPU by the plugins this
 plugin displaced, with a warning naming the reason.
 
 While registered, this plugin is the only plugin of ``JPEGBaseline8BitDecoder``, so a frame is never
@@ -67,7 +67,7 @@ _MIN_SIZE = 64
 _SUPPORTED_LUMA_SAMPLING = {(1, 1): "4:4:4", (1, 2): "4:4:0", (2, 1): "4:2:2", (2, 2): "4:2:0"}
 
 # Reference streams for the per-process check, 64x64 at quality 90, encoded from the images that
-# ``_reference_images`` computes: a grayscale ramp, and a colour ramp with 4:2:0 subsampling.
+# ``_reference_images`` computes: a grayscale ramp, and a color ramp with 4:2:0 subsampling.
 _REFERENCE_GRAY_JPEG = (
     "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMU"
     "FRUVDA8XGBYUGBIUFRT/wAALCABAAEABAREA/8QAFgABAQEAAAAAAAAAAAAAAAAABgkI/8QAGBAAAgMAAAAAAAAAAAAAAAAAAAQF"
@@ -87,8 +87,8 @@ _REFERENCE_YBR420_JPEG = (
     "miemPB6YsHpiwcmPA7O3o4TZoAmLzg5MWD0x4OTHgdnb0cJs0ATFg5MWFBMWDkxYHZ29HCbNH//Z"
 )
 # Largest differences accepted between a reference decode and the image it encodes. A CPU decoder
-# (libjpeg-turbo) stays within 1 (grayscale) and 4 (colour); chroma upsampling on the GPU adds a few
-# more for subsampled colour. A decoder producing wrong pixels exceeds these by far.
+# (libjpeg-turbo) stays within 1 (grayscale) and 4 (color); chroma upsampling on the GPU adds a few
+# more for subsampled color. A decoder producing wrong pixels exceeds these by far.
 _REFERENCE_MAX_ABS = 16
 _REFERENCE_MAX_MEAN = 3.0
 
@@ -295,7 +295,7 @@ def _baseline_frame_problem(src: bytes) -> str:
 
 def _converts_to_rgb(runner: Any) -> bool:
     """
-    Return ``True`` if the dataset's colour frames are to be returned as RGB.
+    Return ``True`` if the dataset's color frames are to be returned as RGB.
 
     pydicom converts YCbCr to RGB once, after every frame is decoded, and may change the photometric
     interpretation between frames, so the interpretation seen for the first frame is kept.
@@ -371,7 +371,7 @@ def _check_reference_decodes() -> str:
     gray, rgb = _reference_images()
     for name, stream, expected in (
         ("grayscale", _REFERENCE_GRAY_JPEG, gray),
-        ("4:2:0 colour", _REFERENCE_YBR420_JPEG, rgb),
+        ("4:2:0 color", _REFERENCE_YBR420_JPEG, rgb),
     ):
         decoded = _decode_on_gpu(base64.b64decode(stream)).astype(np.int16)
         if expected.ndim == 2:

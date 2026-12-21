@@ -221,9 +221,9 @@ class TestRocJpegPydicomReader(unittest.TestCase):
 class TestRocJpegPydicomReaderIntegration(unittest.TestCase):
     """Compare rocJPEG decoding with pydicom's CPU decoding; needs rocPyDecode and a ROCm GPU."""
 
-    # rocJPEG matches libjpeg within 1 for grayscale and 4:4:4. For subsampled colour (4:2:2 and 4:2:0)
+    # rocJPEG matches libjpeg within 1 for grayscale and 4:4:4. For subsampled color (4:2:2 and 4:2:0)
     # rocJPEG replicates each chroma sample while libjpeg interpolates (fancy upsampling), so the two
-    # differ at sharp colour edges; those streams are compared on the mean difference with a bound on the
+    # differ at sharp color edges; those streams are compared on the mean difference with a bound on the
     # largest one. The 4:2:2 +s2 sample is smooth enough to stay within 3. The last file is a multi-frame
     # 4:2:2 sample from pydicom's downloadable test data, not bundled with pydicom.
     SAMPLES = (
