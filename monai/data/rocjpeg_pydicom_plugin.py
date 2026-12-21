@@ -175,9 +175,11 @@ def _baseline_frame_problem(src: bytes) -> str:
     Walk the JPEG markers of ``src`` and return why rocJPEG must not decode it, or ``""``.
 
     rocJPEG decodes 8-bit baseline (SOF0) Huffman streams with one or three components, 4:4:4, 4:4:0,
-    4:2:2 or 4:2:0 sampling, at least 64x64 pixels, and one complete scan. Anything else is decoded
-    on the CPU. A stream without scan data can hang the hardware decoder, so a complete stream is
-    required before rocJPEG sees it.
+    4:2:2 or 4:2:0 sampling, at least 64x64 pixels, and a single scan. Anything else is decoded on the
+    CPU. A stream without scan data can hang the hardware decoder, so a scan header, at least one byte
+    of entropy-coded data and an end-of-image marker are required before rocJPEG sees it. The length of
+    the entropy-coded data is not checked, so a truncated scan decodes without an error into a wrong
+    image, as it does with libjpeg.
     """
     n = len(src)
     if n < 4 or src[0] != 0xFF or src[1] != 0xD8:
