@@ -18,6 +18,9 @@ limitations under the License.
 #include "resample/pushpull.h"
 #include "utils/resample_utils.h"
 
+#define MONAI_STRINGIFY_IMPL(...) #__VA_ARGS__
+#define MONAI_STRINGIFY(...) MONAI_STRINGIFY_IMPL(__VA_ARGS__)
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   // filtering
   m.def("bilateral_filter", &BilateralFilter, "Bilateral Filter");
@@ -71,6 +74,14 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     return 0;
 #endif
   }, "Maximum compute capability (major*100+minor) the extension was compiled for, or 0 if unknown");
+
+  m.def("rocm_arch_list", []() {
+#ifdef MONAI_ROCM_ARCH_LIST
+    return std::string(MONAI_STRINGIFY(MONAI_ROCM_ARCH_LIST));
+#else
+    return std::string();
+#endif
+  }, "Comma-separated ROCm GPU targets the extension was compiled for, or an empty string if unknown");
 
   m.def("compiled_with_cuda", []() {
 #ifdef WITH_CUDA

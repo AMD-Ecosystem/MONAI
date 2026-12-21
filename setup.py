@@ -125,6 +125,17 @@ def get_extensions():
         extra_compile_args = {"cxx": [], "nvcc": []}
         if torch_parallel_backend() == "AT_PARALLEL_OPENMP":
             extra_compile_args["cxx"] += omp_flags()
+        # Embed the ROCm offload targets, taken from the same arch flags the HIP build passes to the compiler
+        _rocm_arch_flags = getattr(torch.utils.cpp_extension, "_get_rocm_arch_flags", None)
+        if getattr(torch.utils.cpp_extension, "IS_HIP_EXTENSION", False) and _rocm_arch_flags is not None:
+            _rocm_archs = [
+                f.split("=", 1)[1]
+                for f in _rocm_arch_flags(extra_compile_args["nvcc"])
+                if f.startswith("--offload-arch=")
+            ]
+            _rocm_archs = [a for a in _rocm_archs if a]
+            if _rocm_archs:
+                define_macros += [("MONAI_ROCM_ARCH_LIST", ",".join(_rocm_archs))]
     if extension is None or not sources:
         return []  # compile nothing
 
