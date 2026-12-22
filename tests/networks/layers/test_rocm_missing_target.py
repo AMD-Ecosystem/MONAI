@@ -84,14 +84,14 @@ ENTRY_POINTS = [
         filtering,
         "tbf_forward",
         7,
-        lambda d: TrainableBilateralFilter(1.0, 1.0)(_image(d)[..., None]),
+        lambda d: TrainableBilateralFilter(1.0, 1.0)(_image(d).unsqueeze(-1)),
     ),
     (
         "trainable_joint_bilateral",
         filtering,
         "tjbf_forward",
         7,
-        lambda d: TrainableJointBilateralFilter(1.0, 1.0)(_image(d)[..., None], _image(d)[..., None]),
+        lambda d: TrainableJointBilateralFilter(1.0, 1.0)(_image(d).unsqueeze(-1), _image(d).unsqueeze(-1)),
     ),
     (
         "lltm",
@@ -166,14 +166,22 @@ class TestRocmMissingTarget(unittest.TestCase):
         """Make ``monai._C`` report ``arch_list`` as the GPU targets it was compiled for."""
         module = types.ModuleType("monai._C")
         module.rocm_arch_list = MagicMock(return_value=arch_list)  # type: ignore[attr-defined]
-        patcher = patch.dict(sys.modules, {"monai._C": module})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # patch.dict would also drop modules imported meanwhile, and parts of PyTorch cannot be imported twice
+        self.addCleanup(self._set_compiled_module, sys.modules.get("monai._C"))
+        self._set_compiled_module(module)
         return module
+
+    @staticmethod
+    def _set_compiled_module(module):
+        if module is None:
+            sys.modules.pop("monai._C", None)
+        else:
+            sys.modules["monai._C"] = module
 
     def _call(self, module, kernel, n_out, call, device):
         """Run ``call`` on fake tensors of ``device`` and return the mock standing in for the kernel."""
-        with FakeTensorMode(), patch.object(module, "_C", MagicMock()) as compiled:
+        # no_grad: autograd aborts the process on a fake GPU tensor when PyTorch has no GPU support
+        with torch.no_grad(), FakeTensorMode(), patch.object(module, "_C", MagicMock()) as compiled:
             outputs = [_image(device) for _ in range(n_out)]
             mocked = getattr(compiled, kernel)
             mocked.return_value = outputs[0] if n_out == 1 else outputs
