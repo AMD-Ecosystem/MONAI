@@ -151,13 +151,17 @@ for cam in (GradCAM, GradCAMpp):
 class TestGradientClassActivationMap(unittest.TestCase):
     def setUp(self):
         # test_shape compares two backward passes exactly, and ROCm's default convolution backward is not
-        # deterministic (results differ by up to about 1e-3 between passes)
-        self._deterministic = torch.backends.cudnn.deterministic
+        # deterministic (results differ by up to about 1e-3 between passes); the context manager also works after
+        # torch.backends.disable_global_flags() and restores the flags when the test ends
         if torch.version.hip is not None:
-            torch.backends.cudnn.deterministic = True
-
-    def tearDown(self):
-        torch.backends.cudnn.deterministic = self._deterministic
+            self.enterContext(
+                torch.backends.cudnn.flags(
+                    enabled=torch.backends.cudnn.enabled,
+                    benchmark=torch.backends.cudnn.benchmark,
+                    deterministic=True,
+                    allow_tf32=torch.backends.cudnn.allow_tf32,
+                )
+            )
 
     @parameterized.expand(TESTS)
     def test_shape(self, cam_class, input_data, expected_shape):
