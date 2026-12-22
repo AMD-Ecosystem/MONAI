@@ -46,6 +46,7 @@ from monai.utils import (
     fall_back_tuple,
     optional_import,
 )
+from monai.utils.rocm import missing_rocm_target
 
 nib, has_nib = optional_import("nibabel")
 cupy, _ = optional_import("cupy")
@@ -53,55 +54,6 @@ cupy_ndi, _ = optional_import("cupyx.scipy.ndimage")
 np_ndi, _ = optional_import("scipy.ndimage")
 
 __all__ = ["spatial_resample", "orientation", "flip", "resize", "rotate", "zoom", "rotate90", "affine_func"]
-
-
-# Processors each generic ROCm target runs on (LLVM AMDGPUUsage, "Generic Processors").
-# A generic target missing here is treated as not covering the device.
-_ROCM_GENERIC_TARGETS = {
-    "gfx9-generic": ("gfx900", "gfx902", "gfx904", "gfx906", "gfx909", "gfx90c"),
-    "gfx9-4-generic": ("gfx942", "gfx950"),
-    "gfx10-1-generic": ("gfx1010", "gfx1011", "gfx1012", "gfx1013"),
-    "gfx10-3-generic": ("gfx1030", "gfx1031", "gfx1032", "gfx1033", "gfx1034", "gfx1035", "gfx1036"),
-    "gfx11-generic": (
-        "gfx1100",
-        "gfx1101",
-        "gfx1102",
-        "gfx1103",
-        "gfx1150",
-        "gfx1151",
-        "gfx1152",
-        "gfx1153",
-        "gfx1154",
-    ),
-    "gfx11-7-generic": ("gfx1170", "gfx1171", "gfx1172"),
-    "gfx12-generic": ("gfx1200", "gfx1201"),
-    "gfx12-5-generic": ("gfx1250", "gfx1251", "gfx1260"),
-    "gfx13-generic": ("gfx1310",),
-}
-
-
-def _split_rocm_target(target: str) -> tuple[str, dict[str, str]]:
-    """Split a ROCm target ID such as ``gfx942:sramecc+:xnack-`` into its processor and feature settings."""
-    processor, *features = target.strip().split(":")
-    return processor, {f[:-1]: f[-1] for f in features if f[-1:] in ("+", "-")}
-
-
-def _rocm_target_supported(device_arch: str, compiled_archs: Sequence[str]) -> bool:
-    """
-    Return True if code compiled for one of ``compiled_archs`` can run on a device reporting ``device_arch``.
-
-    A compiled target matches when its processor is the device's processor, or a generic target covering it,
-    and every feature it names (``xnack``, ``sramecc``) has the device's setting. A feature the target does
-    not name matches either setting.
-    """
-    device_processor, device_features = _split_rocm_target(device_arch)
-    for arch in compiled_archs:
-        processor, features = _split_rocm_target(arch)
-        if processor != device_processor and device_processor not in _ROCM_GENERIC_TARGETS.get(processor, ()):
-            continue
-        if all(device_features.get(name) == value for name, value in features.items()):
-            return True
-    return False
 
 
 def _compiled_unsupported(device: torch.device) -> bool:
@@ -132,23 +84,14 @@ def _compiled_unsupported(device: torch.device) -> bool:
         On ROCm the device properties report the gfx version (major 12 on gfx1201), not a CUDA
         compute capability, so the device's GPU target (``gcnArchName``) is compared with the
         targets ``monai._C`` was compiled for (``PYTORCH_ROCM_ARCH`` at build time) instead.
-        A ROCm build without code for the device also returns incorrect results (zeros) rather
-        than raising, and the error only surfaces at a later kernel launch. When the build
-        recorded no targets, False is returned.
+        Without code for the device the kernels do not run and their output is never written, so
+        ``grid_pull`` and the other compiled layers raise an error when called directly. When the
+        build recorded no targets, False is returned.
     """
     if device.type != "cuda":
         return False
     if torch.version.hip is not None:
-        try:
-            from monai._C import rocm_arch_list as _rocm_arch_list_func
-
-            compiled_archs = [arch for arch in _rocm_arch_list_func().split(",") if arch]
-        except (ImportError, AttributeError):
-            return False
-        if not compiled_archs:
-            return False
-        device_arch = torch.cuda.get_device_properties(device).gcnArchName
-        return not _rocm_target_supported(device_arch, compiled_archs)
+        return missing_rocm_target(device) is not None
     try:
         from monai._C import max_compute_capability as _max_cc_func
 

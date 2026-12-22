@@ -14,6 +14,7 @@ from __future__ import annotations
 import torch
 
 from monai.utils.module import optional_import
+from monai.utils.rocm import check_rocm_target
 
 _C, _ = optional_import("monai._C")
 
@@ -50,6 +51,7 @@ class BilateralFilter(torch.autograd.Function):
         ctx.ss = spatial_sigma
         ctx.cs = color_sigma
         ctx.fa = fast_approx
+        check_rocm_target(input)
         output_data = _C.bilateral_filter(input, spatial_sigma, color_sigma, fast_approx)
         if torch.cuda.is_available():
             torch.cuda.synchronize()
@@ -59,6 +61,7 @@ class BilateralFilter(torch.autograd.Function):
     def backward(ctx, grad_output):
         """autograd backward"""
         spatial_sigma, color_sigma, fast_approx = ctx.ss, ctx.cs, ctx.fa
+        check_rocm_target(grad_output)
         grad_input = _C.bilateral_filter(grad_output, spatial_sigma, color_sigma, fast_approx)
         return grad_input, None, None, None
 
@@ -84,6 +87,7 @@ class PHLFilter(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, input, features, sigmas=None):
+        check_rocm_target(input)
         scaled_features = features
         if sigmas is not None:
             for i in range(features.size(1)):
@@ -120,6 +124,7 @@ class TrainableBilateralFilterFunction(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, input_img, sigma_x, sigma_y, sigma_z, color_sigma):
+        check_rocm_target(input_img)
         output_tensor, output_weights_tensor, do_dx_ki, do_dsig_r, do_dsig_x, do_dsig_y, do_dsig_z = _C.tbf_forward(
             input_img, sigma_x, sigma_y, sigma_z, color_sigma
         )
@@ -163,6 +168,7 @@ class TrainableBilateralFilterFunction(torch.autograd.Function):
         grad_sig_y = torch.sum(grad_output * do_dsig_y)
         grad_sig_z = torch.sum(grad_output * do_dsig_z)
 
+        check_rocm_target(grad_output)
         grad_output_tensor = _C.tbf_backward(
             grad_output,
             input_img,
@@ -290,6 +296,7 @@ class TrainableJointBilateralFilterFunction(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, input_img, guidance_img, sigma_x, sigma_y, sigma_z, color_sigma):
+        check_rocm_target(input_img)
         output_tensor, output_weights_tensor, do_dx_ki, do_dsig_r, do_dsig_x, do_dsig_y, do_dsig_z = _C.tjbf_forward(
             input_img, guidance_img, sigma_x, sigma_y, sigma_z, color_sigma
         )
@@ -335,6 +342,7 @@ class TrainableJointBilateralFilterFunction(torch.autograd.Function):
         grad_sig_y = torch.sum(grad_output * do_dsig_y)
         grad_sig_z = torch.sum(grad_output * do_dsig_z)
 
+        check_rocm_target(grad_output)
         grad_output_tensor, grad_guidance_tensor = _C.tjbf_backward(
             grad_output,
             input_img,

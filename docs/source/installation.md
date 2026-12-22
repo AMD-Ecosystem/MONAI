@@ -115,7 +115,9 @@ A few points to be aware of:
   [From GitHub](#from-github)). Keep `BUILD_MONAI=1` set when running MONAI so that it uses them.
   They are compiled for the GPU targets in `PYTORCH_ROCM_ARCH` (for example `PYTORCH_ROCM_ARCH=gfx942`), or for
   the GPUs visible during the build when it is unset. On a GPU whose target is not among them, the resampling
-  transforms and the `Warp` block use PyTorch's `grid_sample` instead of the compiled kernels.
+  transforms and the `Warp` block use PyTorch's `grid_sample` instead of the compiled kernels, and the layers that
+  only exist as compiled kernels (such as `grid_pull`, `BilateralFilter` and `LLTM`) raise an error naming the
+  target to rebuild for.
 
 ### GPU decoding of JPEG DICOM data (ROCm)
 

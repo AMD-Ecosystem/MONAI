@@ -26,6 +26,7 @@ from monai.utils import (
     look_up_option,
     optional_import,
 )
+from monai.utils.rocm import check_rocm_target
 
 _C, _ = optional_import("monai._C")
 
@@ -37,6 +38,7 @@ class _GridPull(torch.autograd.Function):
     @staticmethod
     def forward(ctx, input, grid, interpolation, bound, extrapolate):
         opt = (bound, interpolation, extrapolate)
+        check_rocm_target(input)
         output = _C.grid_pull(input, grid, *opt)
         if input.requires_grad or grid.requires_grad:
             ctx.opt = opt
@@ -50,6 +52,7 @@ class _GridPull(torch.autograd.Function):
             return None, None, None, None, None
         var = ctx.saved_tensors
         opt = ctx.opt
+        check_rocm_target(grad)
         grads = _C.grid_pull_backward(grad, *var, *opt)
         if ctx.needs_input_grad[0]:
             return grads[0], grads[1] if ctx.needs_input_grad[1] else None, None, None, None
@@ -137,6 +140,7 @@ class _GridPush(torch.autograd.Function):
     @staticmethod
     def forward(ctx, input, grid, shape, interpolation, bound, extrapolate):
         opt = (bound, interpolation, extrapolate)
+        check_rocm_target(input)
         output = _C.grid_push(input, grid, shape, *opt)
         if input.requires_grad or grid.requires_grad:
             ctx.opt = opt
@@ -150,6 +154,7 @@ class _GridPush(torch.autograd.Function):
             return None, None, None, None, None, None
         var = ctx.saved_tensors
         opt = ctx.opt
+        check_rocm_target(grad)
         grads = _C.grid_push_backward(grad, *var, *opt)
         if ctx.needs_input_grad[0]:
             return grads[0], grads[1] if ctx.needs_input_grad[1] else None, None, None, None, None
@@ -242,6 +247,7 @@ class _GridCount(torch.autograd.Function):
     @staticmethod
     def forward(ctx, grid, shape, interpolation, bound, extrapolate):
         opt = (bound, interpolation, extrapolate)
+        check_rocm_target(grid)
         output = _C.grid_count(grid, shape, *opt)
         if grid.requires_grad:
             ctx.opt = opt
@@ -254,6 +260,7 @@ class _GridCount(torch.autograd.Function):
         if ctx.needs_input_grad[0]:
             var = ctx.saved_tensors
             opt = ctx.opt
+            check_rocm_target(grad)
             return _C.grid_count_backward(grad, *var, *opt), None, None, None, None
         return None, None, None, None, None
 
@@ -342,6 +349,7 @@ class _GridGrad(torch.autograd.Function):
     @staticmethod
     def forward(ctx, input, grid, interpolation, bound, extrapolate):
         opt = (bound, interpolation, extrapolate)
+        check_rocm_target(input)
         output = _C.grid_grad(input, grid, *opt)
         if input.requires_grad or grid.requires_grad:
             ctx.opt = opt
@@ -355,6 +363,7 @@ class _GridGrad(torch.autograd.Function):
             return None, None, None, None, None
         var = ctx.saved_tensors
         opt = ctx.opt
+        check_rocm_target(grad)
         grads = _C.grid_grad_backward(grad, *var, *opt)
         if ctx.needs_input_grad[0]:
             return grads[0], grads[1] if ctx.needs_input_grad[1] else None, None, None, None

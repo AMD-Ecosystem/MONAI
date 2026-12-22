@@ -24,7 +24,8 @@ from parameterized import parameterized
 import monai.transforms.spatial.array as spatial_array
 from monai.config import USE_COMPILED
 from monai.transforms import Resample
-from monai.transforms.spatial.functional import _compiled_unsupported, _rocm_target_supported
+from monai.transforms.spatial.functional import _compiled_unsupported
+from monai.utils.rocm import _missing_target, rocm_target_supported
 
 
 def _get_max_cc() -> int:
@@ -53,7 +54,15 @@ def _has_sm120_support() -> bool:
     return _get_max_cc() >= 1200
 
 
-class TestCompiledUnsupported(unittest.TestCase):
+class _UncachedTargetCheck(unittest.TestCase):
+    """The ROCm target check is cached per device; drop it around tests that mock the device or the build."""
+
+    def setUp(self):
+        _missing_target.cache_clear()
+        self.addCleanup(_missing_target.cache_clear)
+
+
+class TestCompiledUnsupported(_UncachedTargetCheck):
     """Test _compiled_unsupported device detection."""
 
     def test_cpu_device_always_supported(self):
@@ -71,7 +80,7 @@ class TestCompiledUnsupported(unittest.TestCase):
         if torch.version.hip is not None:
             # ROCm compares the device's GPU target with the targets _C was compiled for
             archs = _get_rocm_archs()
-            expected = bool(archs) and not _rocm_target_supported(cc.gcnArchName, archs)
+            expected = bool(archs) and not rocm_target_supported(cc.gcnArchName, archs)
         elif max_cc == 0:
             # No build info — rely on heuristic
             expected = cc.major >= 12
@@ -86,7 +95,7 @@ class TestCompiledUnsupported(unittest.TestCase):
         self.assertIsInstance(result, bool)
 
 
-class TestResampleFallback(unittest.TestCase):
+class TestResampleFallback(_UncachedTargetCheck):
     """Test Resample fallback behavior on unsupported devices."""
 
     def test_resample_compilation_flag_respected(self):
@@ -102,10 +111,12 @@ class TestResampleFallback(unittest.TestCase):
                 mock_props.major = major
                 mock_props.minor = 0
                 mock_props.gcnArchName = archs[0] if archs else "gfx942:sramecc+:xnack-"
+                _missing_target.cache_clear()
                 with patch("torch.cuda.get_device_properties", return_value=mock_props):
                     self.assertFalse(_compiled_unsupported(cuda_device))
             if archs:
                 mock_props.gcnArchName = "gfx_not_compiled"
+                _missing_target.cache_clear()
                 with patch("torch.cuda.get_device_properties", return_value=mock_props):
                     self.assertTrue(_compiled_unsupported(cuda_device))
         elif max_cc == 0:
@@ -140,7 +151,7 @@ class TestResampleFallback(unittest.TestCase):
             max_cc = _get_max_cc()
             if torch.version.hip is not None:
                 archs = _get_rocm_archs()
-                expected = bool(archs) and not _rocm_target_supported(cc.gcnArchName, archs)
+                expected = bool(archs) and not rocm_target_supported(cc.gcnArchName, archs)
             elif max_cc == 0:
                 expected = cc.major >= 12
             else:
@@ -175,13 +186,14 @@ ROCM_TARGET_CASES = [
 ]
 
 
-class TestRocmCompiledTargets(unittest.TestCase):
+class TestRocmCompiledTargets(_UncachedTargetCheck):
     """Test the ROCm GPU target check with a mocked list of compiled targets; runs without a GPU."""
 
     def _unsupported(self, device_arch, arch_list):
         props = MagicMock()
         props.gcnArchName = device_arch
         props.major, props.minor = 12, 0  # a gfx version, which the ROCm check must ignore
+        _missing_target.cache_clear()
         with (
             patch("torch.version.hip", "7.0"),
             patch("torch.cuda.get_device_properties", return_value=props),
@@ -191,7 +203,7 @@ class TestRocmCompiledTargets(unittest.TestCase):
 
     @parameterized.expand(ROCM_TARGET_CASES)
     def test_target_match(self, _, device_arch, arch_list, supported):
-        self.assertEqual(_rocm_target_supported(device_arch, arch_list.split(",")), supported)
+        self.assertEqual(rocm_target_supported(device_arch, arch_list.split(",")), supported)
         self.assertEqual(self._unsupported(device_arch, arch_list), not supported)
 
     def test_no_recorded_targets(self):
@@ -230,6 +242,7 @@ class TestRocmCompiledTargets(unittest.TestCase):
         resample = Resample(mode="bilinear", padding_mode="zeros")
         with patch.object(spatial_array, "USE_COMPILED", False):
             native = resample(img, grid)
+        _missing_target.cache_clear()
         with (
             patch.dict(sys.modules, {"monai._C": _fake_compiled_module("gfx_not_compiled")}),
             patch.object(spatial_array, "grid_pull", side_effect=AssertionError("compiled path taken")),
@@ -238,6 +251,7 @@ class TestRocmCompiledTargets(unittest.TestCase):
             fallback = resample(img, grid)
         self.assertEqual(grid_sample.call_count, 1)
         torch.testing.assert_close(fallback, native)
+        _missing_target.cache_clear()
         if _get_rocm_archs() and not _compiled_unsupported(img.device):
             # the build has code for this device: the compiled path runs and agrees with grid_sample
             with patch.object(spatial_array, "grid_pull", wraps=spatial_array.grid_pull) as grid_pull:

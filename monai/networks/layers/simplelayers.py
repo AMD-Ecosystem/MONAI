@@ -32,6 +32,7 @@ from monai.utils import (
     look_up_option,
     optional_import,
 )
+from monai.utils.rocm import check_rocm_target
 
 _C, _ = optional_import("monai._C")
 fft, _ = optional_import("torch.fft")
@@ -599,6 +600,7 @@ class LLTMFunction(Function):
 
     @staticmethod
     def forward(ctx, input, weights, bias, old_h, old_cell):
+        check_rocm_target(input)
         outputs = _C.lltm_forward(input, weights, bias, old_h, old_cell)
         new_h, new_cell = outputs[:2]
         variables = outputs[1:] + [weights]
@@ -608,6 +610,7 @@ class LLTMFunction(Function):
 
     @staticmethod
     def backward(ctx, grad_h, grad_cell):
+        check_rocm_target(grad_h)
         outputs = _C.lltm_backward(grad_h.contiguous(), grad_cell.contiguous(), *ctx.saved_tensors)
         d_old_h, d_input, d_weights, d_bias, d_old_cell = outputs[:5]
 
