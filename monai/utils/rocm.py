@@ -126,14 +126,16 @@ def check_requested_rocm_targets(name: str) -> None:
     unset. Without code for the device the kernels return an output that was never written, see
     :py:func:`check_rocm_target`. Call this before compiling the extension ``name``.
 
+    A variable holding only separators or whitespace raises too: PyTorch does not treat it as unset.
     Only GPU names can be compared with the device. A list with any other target, such as ``native`` or
     ``amdgcnspirv``, is accepted.
     """
-    if torch.version.hip is None or not torch.cuda.is_available():
+    requested = os.environ.get("PYTORCH_ROCM_ARCH")
+    if not requested or torch.version.hip is None or not torch.cuda.is_available():
         return
     # PyTorch splits the variable at spaces and semicolons, the compiler splits each part at commas
-    targets = [target for target in re.split("[ ;,]", os.environ.get("PYTORCH_ROCM_ARCH", "")) if target]
-    if not targets or not all(target.startswith("gfx") for target in targets):
+    targets = [target.strip() for target in re.split("[ ;,]", requested) if target.strip()]
+    if not all(target.startswith("gfx") for target in targets):
         return
     device_index = torch.cuda.current_device()
     device_arch = torch.cuda.get_device_properties(device_index).gcnArchName
@@ -142,6 +144,6 @@ def check_requested_rocm_targets(name: str) -> None:
     processor = _split_target(device_arch)[0]
     raise RuntimeError(
         f"The extension {name} would have no code for cuda:{device_index} ({device_arch}), PYTORCH_ROCM_ARCH requests "
-        f"it for: {','.join(targets)}. Unset PYTORCH_ROCM_ARCH to compile for the visible GPUs, or add this GPU's "
-        f"target to it, for example: PYTORCH_ROCM_ARCH={processor}"
+        f"it for: {','.join(targets) or 'no GPU'}. Unset PYTORCH_ROCM_ARCH to compile for the visible GPUs, or add "
+        f"this GPU's target to it, for example: PYTORCH_ROCM_ARCH={processor}"
     )

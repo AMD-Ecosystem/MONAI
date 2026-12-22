@@ -264,6 +264,11 @@ class TestRocmRequestedTargets(unittest.TestCase):
             ("other_generic", "gfx11-generic", "gfx942:sramecc+:xnack-", "gfx11-generic"),
             ("other_feature", "gfx942:xnack+", "gfx942:sramecc+:xnack-", "gfx942:xnack+"),
             ("generic_not_covering", "gfx11-generic", "gfx1201", "gfx11-generic"),
+            ("only_space", " ", "gfx942:sramecc+:xnack-", "no GPU"),
+            ("only_semicolon", ";", "gfx942:sramecc+:xnack-", "no GPU"),
+            ("only_comma", ",", "gfx942:sramecc+:xnack-", "no GPU"),
+            ("only_tab", "\t", "gfx942:sramecc+:xnack-", "no GPU"),
+            ("other_gpu_after_tab", "\tgfx90a", "gfx942:sramecc+:xnack-", "gfx90a"),
         ]
     )
     def test_missing_target_raises(self, _, requested, device_arch, listed):
@@ -286,6 +291,7 @@ class TestRocmRequestedTargets(unittest.TestCase):
             ("semicolons", "gfx90a;gfx942;", {}),
             ("spaces", "gfx90a gfx942", {}),
             ("commas", "gfx90a,gfx942", {}),
+            ("whitespace", "\tgfx942\n", {}),
             ("generic", "gfx9-4-generic", {}),
             ("generic_gfx11", "gfx11-generic", {"device_arch": "gfx1100"}),
             ("native", "native", {}),
