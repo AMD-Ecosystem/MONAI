@@ -173,7 +173,7 @@ class TestRocmMissingTarget(unittest.TestCase):
 
     def _call(self, module, kernel, n_out, call, device):
         """Run ``call`` on fake tensors of ``device`` and return the mock standing in for the kernel."""
-        with FakeTensorMode(), patch.object(module, "_C") as compiled:
+        with FakeTensorMode(), patch.object(module, "_C", MagicMock()) as compiled:
             outputs = [_image(device) for _ in range(n_out)]
             mocked = getattr(compiled, kernel)
             mocked.return_value = outputs[0] if n_out == 1 else outputs
