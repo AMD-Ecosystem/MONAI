@@ -22,6 +22,7 @@ from types import ModuleType
 import torch
 
 from monai.utils.module import get_torch_version_tuple, optional_import
+from monai.utils.rocm import check_requested_rocm_targets
 
 dir_path = path.dirname(path.realpath(__file__))
 
@@ -58,12 +59,16 @@ def load_module(
         defines: Dictionary containing names and values of compilation defines.
         verbose_build: Set to true to enable build logging.
         build_timeout: Time in seconds before the build will throw an exception to prevent hanging.
+
+    Raises:
+        RuntimeError: On ROCm, when ``PYTORCH_ROCM_ARCH`` is set and leaves out the current GPU.
     """
 
     # Ensuring named module exists in _extensions directory.
     module_dir = path.join(dir_path, module_name)
     if not path.exists(module_dir):
         raise ValueError(f"No extension module named {module_name}")
+    check_requested_rocm_targets(module_name)
 
     platform_str = f"_{platform.system()}_{platform.python_version()}_"
     platform_str += "".join(f"{v}" for v in get_torch_version_tuple()[:2])

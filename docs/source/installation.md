@@ -117,7 +117,8 @@ A few points to be aware of:
   the GPUs visible during the build when it is unset. On a GPU whose target is not among them, the resampling
   transforms and the `Warp` block use PyTorch's `grid_sample` instead of the compiled kernels, and the layers that
   only exist as compiled kernels (such as `grid_pull`, `BilateralFilter` and `LLTM`) raise an error naming the
-  target to rebuild for.
+  target to rebuild for. `GaussianMixtureModel` is compiled when it is created, for the targets in
+  `PYTORCH_ROCM_ARCH` at that time, and raises an error if they do not include the GPU.
 
 ### GPU decoding of JPEG DICOM data (ROCm)
 

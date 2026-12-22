@@ -9,17 +9,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """
-Check that ``monai._C`` was compiled for the ROCm GPU it is asked to run on.
+Check that MONAI's compiled extensions have code for the ROCm GPU they are asked to run on.
 """
 
 from __future__ import annotations
 
+import os
+import re
 from collections.abc import Sequence
 from functools import cache
 
 import torch
 
-__all__ = ["check_rocm_target", "missing_rocm_target", "rocm_target_supported"]
+__all__ = ["check_requested_rocm_targets", "check_rocm_target", "missing_rocm_target", "rocm_target_supported"]
 
 # Processors each generic ROCm target runs on (LLVM AMDGPUUsage, "Generic Processors").
 # A generic target missing here is treated as not covering the device.
@@ -113,4 +115,33 @@ def check_rocm_target(tensor: torch.Tensor) -> None:
         f"monai._C has no code for {tensor.device} ({device_arch}), it was compiled for: {compiled_archs}. "
         "Rebuild the MONAI extensions from source with this GPU's target in PYTORCH_ROCM_ARCH, for example: "
         f"PYTORCH_ROCM_ARCH={processor} BUILD_MONAI=1 pip install --no-build-isolation -e ."
+    )
+
+
+def check_requested_rocm_targets(name: str) -> None:
+    """
+    Raise a RuntimeError if ``PYTORCH_ROCM_ARCH`` leaves out the current ROCm GPU.
+
+    PyTorch compiles an extension at run time for the targets in this variable, or for the visible GPUs when it is
+    unset. Without code for the device the kernels return an output that was never written, see
+    :py:func:`check_rocm_target`. Call this before compiling the extension ``name``.
+
+    Only GPU names can be compared with the device. A list with any other target, such as ``native`` or
+    ``amdgcnspirv``, is accepted.
+    """
+    if torch.version.hip is None or not torch.cuda.is_available():
+        return
+    # PyTorch splits the variable at spaces and semicolons, the compiler splits each part at commas
+    targets = [target for target in re.split("[ ;,]", os.environ.get("PYTORCH_ROCM_ARCH", "")) if target]
+    if not targets or not all(target.startswith("gfx") for target in targets):
+        return
+    device_index = torch.cuda.current_device()
+    device_arch = torch.cuda.get_device_properties(device_index).gcnArchName
+    if rocm_target_supported(device_arch, targets):
+        return
+    processor = _split_target(device_arch)[0]
+    raise RuntimeError(
+        f"The extension {name} would have no code for cuda:{device_index} ({device_arch}), PYTORCH_ROCM_ARCH requests "
+        f"it for: {','.join(targets)}. Unset PYTORCH_ROCM_ARCH to compile for the visible GPUs, or add this GPU's "
+        f"target to it, for example: PYTORCH_ROCM_ARCH={processor}"
     )

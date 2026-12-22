@@ -10,13 +10,14 @@
 # limitations under the License.
 
 """
-Test that the layers calling ``monai._C`` kernels raise on a ROCm GPU the extension has no code for.
+Test that the layers calling compiled kernels raise on a ROCm GPU the extension has no code for.
 
 The build, the device and the kernels are mocked, so this runs without a GPU and without ``monai._C``.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 import types
 import unittest
@@ -26,10 +27,12 @@ import torch
 from parameterized import parameterized
 from torch._subclasses.fake_tensor import FakeTensorMode
 
+from monai._extensions import load_module
 from monai.networks.blocks import CRF
 from monai.networks.layers import (
     LLTM,
     BilateralFilter,
+    GaussianMixtureModel,
     PHLFilter,
     TrainableBilateralFilter,
     TrainableJointBilateralFilter,
@@ -231,6 +234,72 @@ class TestRocmMissingTarget(unittest.TestCase):
         with patch("torch.cuda.current_device", return_value=3):
             self.assertIsNotNone(missing_rocm_target(torch.device("cuda")))
         self.properties.assert_called_once_with(3)
+
+
+class TestRocmRequestedTargets(unittest.TestCase):
+    """Extensions compiled at run time for ``PYTORCH_ROCM_ARCH``, with the build and the device mocked."""
+
+    def _load(self, requested, call, device_arch="gfx942:sramecc+:xnack-", hip="7.0", available=True):
+        """Run ``call`` with ``PYTORCH_ROCM_ARCH=requested``. Return the mocks of the build and the device lookup."""
+        environ = {k: v for k, v in os.environ.items() if k != "PYTORCH_ROCM_ARCH"}
+        if requested is not None:
+            environ["PYTORCH_ROCM_ARCH"] = requested
+        self.properties = MagicMock(return_value=MagicMock(gcnArchName=device_arch))
+        self.load = MagicMock()
+        self.load.return_value.init.return_value = (None, None)
+        with (
+            patch.dict(os.environ, environ, clear=True),
+            patch("torch.version.hip", hip),
+            patch("torch.cuda.is_available", return_value=available),
+            patch("torch.cuda.current_device", return_value=1),
+            patch("torch.cuda.get_device_properties", self.properties),
+            patch("torch.utils.cpp_extension.load", self.load),
+        ):
+            return call()
+
+    @parameterized.expand(
+        [
+            ("other_gpu", "gfx90a", "gfx942:sramecc+:xnack-", "gfx90a"),
+            ("other_gpus", "gfx90a;gfx950 gfx1100,gfx1201", "gfx942:sramecc+:xnack-", "gfx90a,gfx950,gfx1100,gfx1201"),
+            ("other_generic", "gfx11-generic", "gfx942:sramecc+:xnack-", "gfx11-generic"),
+            ("other_feature", "gfx942:xnack+", "gfx942:sramecc+:xnack-", "gfx942:xnack+"),
+            ("generic_not_covering", "gfx11-generic", "gfx1201", "gfx11-generic"),
+        ]
+    )
+    def test_missing_target_raises(self, _, requested, device_arch, listed):
+        for call in (lambda: load_module("gmm"), lambda: GaussianMixtureModel(1, 2, 1)):
+            with self.assertRaises(RuntimeError) as context:
+                self._load(requested, call, device_arch)
+            processor = device_arch.split(":")[0]
+            for text in (f"gmm would have no code for cuda:1 ({device_arch})", f"requests it for: {listed}. "):
+                self.assertIn(text, str(context.exception))
+            self.assertTrue(str(context.exception).endswith(f"PYTORCH_ROCM_ARCH={processor}"))
+            self.properties.assert_called_once_with(1)
+            self.load.assert_not_called()
+
+    @parameterized.expand(
+        [
+            ("unset", None, {}),
+            ("empty", "", {}),
+            ("same_gpu", "gfx942", {}),
+            ("same_feature", "gfx942:xnack-", {}),
+            ("semicolons", "gfx90a;gfx942;", {}),
+            ("spaces", "gfx90a gfx942", {}),
+            ("commas", "gfx90a,gfx942", {}),
+            ("generic", "gfx9-4-generic", {}),
+            ("generic_gfx11", "gfx11-generic", {"device_arch": "gfx1100"}),
+            ("native", "native", {}),
+            ("spirv", "gfx90a;amdgcnspirv", {}),
+            ("cuda_build", "gfx90a", {"hip": None}),
+            ("no_gpu", "gfx90a", {"available": False}),
+        ]
+    )
+    def test_builds(self, _, requested, kwargs):
+        module = self._load(requested, lambda: load_module("gmm"), **kwargs)
+        self.assertIs(module, self.load.return_value)
+        self.load.assert_called_once()
+        if not requested or "hip" in kwargs or "available" in kwargs:
+            self.properties.assert_not_called()
 
 
 if __name__ == "__main__":
